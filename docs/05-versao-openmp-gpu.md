@@ -1,6 +1,6 @@
 # 5. Versão OpenMP em GPU (guia de desenvolvimento)
 
-> **Situação: não implementada neste repositório.** Este guia mostra como desenvolvê-la a partir de `sequencial/sir_seq.c`. Os trechos de código são esboços (não foram compilados nem testados) e os comandos são os recomendados, a confirmar no NPAD.
+> **Situação: implementada em [`openmp_gpu/`](../openmp_gpu/) e testada localmente (GCC 15 com offload para uma GPU NVIDIA). Executado também no NPAD.** 
 
 ## 5.1 Ideia
 
@@ -167,3 +167,46 @@ Os mesmos da versão sequencial: `N ITERACOES [BETA] [GAMA] [SEMENTE] [PREFIXO_S
 - Tempo do laço × tempo de transferência CPU↔GPU.
 - Impacto da transferência: rode uma variante **sem** o `target enter/exit data`. Nela, cada iteração copia as duas grades para a GPU e de volta, e a diferença de tempo mostra o custo de mover os dados.
 - Comparação com a versão CUDA na mesma GPU e com os mesmos N (docs/06 e docs/07).
+
+## 5.10 Implementação
+
+| Arquivo | Conteúdo |
+|---|---|
+| `openmp_gpu/sir_omp_gpu.c` | o simulador; todo trecho alterado em relação a `sequencial/sir_seq.c` tem o comentário `[OMP-GPU]` |
+| `openmp_gpu/job_omp_gpu.sh` | job Slurm: compila, valida, gera um exemplo, mede os tempos e gera os perfis do `nsys` |
+
+### O que mudou em relação ao esboço (5.2 a 5.6), e por quê
+
+- **Alocação separada da cópia.** O `main` faz `target enter data map(alloc: ...)` (só aloca), `target update to(...)` (copia a grade inicial), zera `proxima` direto na GPU e, depois do laço, `target update from(...)` e `target exit data map(release: ...)`. Equivale a `cudaMalloc`, `cudaMemcpy`, `cudaMemset` e `cudaFree` da versão CUDA, e assim o "Tempo de transferência" mede só a movimentação de dados nas duas versões.
+- **Menos dados copiados:** só a grade final volta para a CPU (e não as duas), e `proxima` não é copiada na ida, porque é zerada na GPU (a borda fantasma precisa valer S).
+- **A tabela `prob_infeccao` vai para a GPU uma vez**, junto com as grades. No esboço, o `map(to: prob[0:9])` de `passo` a copiava a cada iteração.
+- **`map(tofrom: proxima[0:total])` em `passo`, e não `map(from: ...)`.** Com as grades residentes não faz diferença, porque nada é copiado. Na variante sem `target enter/exit data` (5.9), porém, o `from` traz para a CPU também a borda fantasma da cópia da GPU, que o kernel não escreve e cujo valor inicial o OpenMP não define. Se não for S, a iteração seguinte conta vizinhas erradas. No teste local com o GCC o resultado saiu certo por acaso (a memória reaproveitada já estava zerada), mas isso não é garantido.
+- **`map(tofrom: s, inf, r)` explícito** junto com a `reduction`, para funcionar também com compiladores que seguem só o OpenMP 4.5 (passo 3).
+- **A variante da seção 5.9 está pronta:** compilada com `-DCOPIA_POR_ITERACAO`, ela pula o `target enter/exit data`, e as cláusulas `map` de `passo` passam a copiar as grades a cada iteração (duas para a GPU e uma de volta). O job a gera como `sir_omp_gpu_copia`.
+- **Compilação dentro do job**, no nó da GPU: o `nvc` otimiza a parte da CPU para o processador da máquina em que compila (`-tp=native`), e o nó de login tem outro processador (seção 1.5). Para compilar no nó de login, acrescente `-tp=zen3` (o EPYC 7713 da `gpu-4-a100`). O job também detecta a arquitetura da GPU alocada (`-gpu=cc80` na A100).
+- **Saída:** além das linhas comuns, `Dispositivos OpenMP: 1 | Executado na GPU: sim | Grades: ...` (confirma o uso da GPU, passo 5) e `Tempo de transferência CPU<->GPU (s)`, no mesmo formato da versão CUDA.
+- O job usa as mesmas opções do `job_cuda.sh` (`--gres=gpu:1`, `--cpus-per-task=4`) e grava `resultados/tempos_omp_gpu.csv` com as mesmas colunas do `resultados.csv` da CUDA, para juntar as duas na comparação (docs/07, seção 7.7).
+
+### Testes locais
+
+Feitos num notebook com Intel Core i5-10300H e GeForce GTX 1650, com o GCC 15.2 e o pacote `gcc-offload-nvptx` do Ubuntu. Essa máquina não tem o `nvc`, então **a compilação com o `nvc` ainda não foi testada**.
+
+- `validar.sh` com a sequencial como referência: os 6 testes passaram, nas duas variantes.
+- Saída idêntica à da sequencial (CSV de todas as iterações e imagem) para N = 1, 2, 3, 64 (0 iterações), 100 (semente 2⁶⁴ − 1), 257, 1024 e 2048 (500 iterações).
+- `compute-sanitizer` (memcheck e initcheck): nenhum erro no código da GPU, inclusive com a frente de infecção chegando à borda. AddressSanitizer e UndefinedBehaviorSanitizer, compilando sem offload (regiões target executadas na CPU): nenhum erro.
+- O Clang 21 (`-fopenmp-targets=nvptx64`, `sm_80`) também aceita o código sem avisos.
+- Nsight Systems, N = 1024 e 100 iterações: a versão residente copia cerca de 1 MB em cada sentido (uma grade, mais as contagens de cada iteração); a variante `_copia` copia 211 MB para a GPU e 105 MB de volta.
+- Job simulado com bash (sem Slurm, com `nvc` substituído pelo GCC e tamanhos menores): todas as etapas rodaram, com um único estado final por N.
+
+Compilação com o GCC (para testes fora do NPAD):
+
+```bash
+gcc -O3 -std=c11 -Wall -fopenmp -foffload=nvptx-none -fcf-protection=none -fno-stack-protector \
+    -foffload-options=nvptx-none=-latomic -o sir_omp_gpu sir_omp_gpu.c
+```
+
+- `-fcf-protection=none` e `-fno-stack-protector` desligam proteções que o GCC do Ubuntu liga por padrão e que o compilador da GPU não aceita.
+- `-foffload-options=nvptx-none=-latomic`: o GCC combina as três contagens da redução numa operação atômica de 16 bytes, que vem da `libatomic`.
+- Os tempos com o GCC **não representam o NPAD**: nessa GPU, ele lança só 28 equipes e a redução consome cerca de 20% do tempo. N = 4096 com 500 iterações levou 12,3 s, contra 21,5 s da sequencial na mesma máquina. As medições do projeto devem usar o `nvc`.
+
+**Falta fazer no NPAD:** executar `job_omp_gpu.sh` na `gpu-4-a100` (primeira compilação com o `nvc`), conferir a validação e as linhas do `-Minfo=mp`, e registrar os tempos.
