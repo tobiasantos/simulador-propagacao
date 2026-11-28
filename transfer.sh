@@ -10,7 +10,7 @@ FOLDER_PATH="$1"
 
 echo "Transferring '$FOLDER_PATH' to remote server..."
 
-scp -P 4422 -r "$FOLDER_PATH" imd_npad_ssh:~/code/ # Edit your key name of something
+scp -P 4422 -r "$FOLDER_PATH" imd_npad_ssh:~/code/project # Edit your key name of something
 
 if [ $? -eq 0 ]; then
     echo "Transfer completed successfully!"
