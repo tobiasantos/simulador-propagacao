@@ -19,6 +19,8 @@
 # 1) Ambiente: use o mesmo compilador em todas as versões de CPU (confira com "module avail")
 module load compilers/gnu/14.2.0
 echo "Nó: $(hostname) | Início: $(date)"
+module list 2>&1
+lscpu | grep -m 1 'Model name'
 gcc --version | head -n 1
 
 # 2) Compilação (no próprio nó de computação, sem -march=native)
