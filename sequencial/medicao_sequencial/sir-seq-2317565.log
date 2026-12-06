@@ -1,0 +1,36 @@
+Nó: r2n20.npad.internal | Início: dom dez  6 20:12:36 -03 2026
+
+Currently Loaded Modules:
+  1) compilers/gnu/14.2.0
+
+ 
+
+Model name:          AMD EPYC 7713 64-Core Processor
+gcc (GCC) 14.2.0
+[PASSOU] determinismo: duas execuções idênticas
+[PASSOU] conservação: S + I + R = N*N
+[PASSOU] frente determinística: I(t) = (2t+1)^2 com beta=1 e gama=0
+[PASSOU] anel determinístico: I(t) = 8t e R(t) = (2t-1)^2 com beta=1 e gama=1
+[PASSOU] sem transmissão: S constante com beta=0
+Todos os testes passaram.
+Simulação SIR em grade - versão sequencial
+Grade: 512 x 512 | Iterações: 300
+Parâmetros: beta = 0.3 | gama = 0.1 | semente = 42
+Estado final: S = 33136 | I = 11411 | R = 217597
+Tempo da simulação (s): 0.181989
+Arquivo gerado: resultados/exemplo_serie.csv
+Arquivo gerado: resultados/exemplo_final.ppm
+versao,n,iteracoes,processos,threads,repeticao,tempo_s
+sequencial,1024,500,1,1,1,1.169971
+sequencial,1024,500,1,1,2,1.150469
+sequencial,1024,500,1,1,3,1.166957
+sequencial,2048,500,1,1,1,4.748943
+sequencial,2048,500,1,1,2,4.750070
+sequencial,2048,500,1,1,3,4.748030
+sequencial,4096,500,1,1,1,19.114888
+sequencial,4096,500,1,1,2,19.116828
+sequencial,4096,500,1,1,3,19.116053
+sequencial,8192,500,1,1,1,76.601100
+sequencial,8192,500,1,1,2,76.626541
+sequencial,8192,500,1,1,3,76.594714
+Fim: dom dez  6 20:17:42 -03 2026

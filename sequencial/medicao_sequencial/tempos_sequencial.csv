@@ -1,0 +1,13 @@
+versao,n,iteracoes,processos,threads,repeticao,tempo_s
+sequencial,1024,500,1,1,1,1.169971
+sequencial,1024,500,1,1,2,1.150469
+sequencial,1024,500,1,1,3,1.166957
+sequencial,2048,500,1,1,1,4.748943
+sequencial,2048,500,1,1,2,4.750070
+sequencial,2048,500,1,1,3,4.748030
+sequencial,4096,500,1,1,1,19.114888
+sequencial,4096,500,1,1,2,19.116828
+sequencial,4096,500,1,1,3,19.116053
+sequencial,8192,500,1,1,1,76.601100
+sequencial,8192,500,1,1,2,76.626541
+sequencial,8192,500,1,1,3,76.594714
