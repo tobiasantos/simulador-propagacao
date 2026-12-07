@@ -1,0 +1,4 @@
+Start (ns),Duration (ns),CorrId,GrdX,GrdY,GrdZ,BlkX,BlkY,BlkZ,Reg/Trd,StcSMem (MB),DymSMem (MB),Bytes (MB),Throughput (MB/s),SrcMemKd,DstMemKd,Device,Ctx,GreenCtx,Strm,Name
+364623229,902370,127,512,512,1,16,16,1,26,0.000,0.000,,,,,NVIDIA A100-SXM4-80GB (0),1,,7,"passo(const unsigned char *, unsigned char *, Parametros, const double *, int, unsigned long long *)"
+365526975,992576,128,512,512,1,16,16,1,26,0.000,0.000,,,,,NVIDIA A100-SXM4-80GB (0),1,,7,"passo(const unsigned char *, unsigned char *, Parametros, const double *, int, unsigned long long *)"
+366520575,998945,129,512,512,1,16,16,1,26,0.000,0.000,,,,,NVIDIA A100-SXM4-80GB (0),1,,7,"passo(const unsigned char *, unsigned char *, Parametros, const double *, int, unsigned long long *)"
