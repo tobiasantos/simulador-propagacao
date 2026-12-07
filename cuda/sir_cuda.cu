@@ -82,9 +82,14 @@ __device__ static int vizinhas_infectadas(const unsigned char *grade, int largur
  * Os dois laços (i, j) da função passo() da versão sequencial viram uma grid 2D:
  * cada thread atualiza uma célula, lendo somente 'atual' e escrevendo somente em
  * 'proxima'. A contagem de S, I e R (agregação global) é somada primeiro dentro
- * do bloco e depois acumulada em 'contagem', na memória da GPU. */
+ * do bloco e depois acumulada em 'contagem', na memória da GPU.
+ * A tabela prob_infeccao chega por um ponteiro para a memória da GPU ('prob'), e não
+ * pela struct 'p': como o índice k só é conhecido durante a execução, ler
+ * p.prob_infeccao[k] obrigava o compilador a copiar a struct inteira (104 bytes) para
+ * a memória local de cada thread, e o kernel ficava 3,5 vezes mais lento. */
 __global__ void passo(const unsigned char *atual, unsigned char *proxima,
-                      Parametros p, int iteracao, unsigned long long *contagem)
+                      Parametros p, const double *prob, int iteracao,
+                      unsigned long long *contagem)
 {
     /* [CUDA] linha e coluna da célula desta thread (1..n, por causa da borda) */
     const int i = blockIdx.y * blockDim.y + threadIdx.y + 1;
@@ -99,7 +104,7 @@ __global__ void passo(const unsigned char *atual, unsigned char *proxima,
 
         if (estado == SUSCETIVEL) {
             const int k = vizinhas_infectadas(atual, largura, i, j);
-            if (k > 0 && aleatorio(p.semente, iteracao, i - 1, j - 1) < p.prob_infeccao[k])
+            if (k > 0 && aleatorio(p.semente, iteracao, i - 1, j - 1) < prob[k]) /* [CUDA] */
                 estado = INFECTADO;
         } else if (estado == INFECTADO) {
             if (aleatorio(p.semente, iteracao, i - 1, j - 1) < p.gama)
@@ -195,8 +200,8 @@ int main(int argc, char **argv)
 
     /* Cada vizinha infectada transmite, de forma independente, com prob. beta:
        P(não ser infectada por nenhuma das k vizinhas) = (1 - beta)^k.
-       [CUDA] A tabela é calculada aqui, na CPU, e vai pronta para a GPU dentro
-       de 'p' (parâmetro do kernel), como pede o docs/02, seção 2.4. */
+       [CUDA] A tabela é calculada aqui, na CPU, e vai pronta para a GPU (d_prob),
+       como pede o docs/02, seção 2.4. */
     double escapa = 1.0;
     for (int k = 0; k <= 8; k++) {
         p.prob_infeccao[k] = 1.0 - escapa;
@@ -209,14 +214,16 @@ int main(int argc, char **argv)
     unsigned char *atual = (unsigned char *)calloc(total, 1); /* calloc zera: tudo SUSCETIVEL, inclusive a borda */
     long long *serie = (long long *)malloc(3 * ((size_t)p.iteracoes + 1) * sizeof(long long));
 
-    /* [CUDA] as duas grades e a série de contagens na GPU (prefixo d_) */
+    /* [CUDA] as duas grades, a série de contagens e a tabela de probabilidades na GPU (prefixo d_) */
     unsigned char *d_atual = NULL, *d_proxima = NULL;
     unsigned long long *d_serie = NULL;
+    double *d_prob = NULL;
     cudaMalloc((void **)&d_atual, total);
     cudaMalloc((void **)&d_proxima, total);
     cudaMalloc((void **)&d_serie, 3 * ((size_t)p.iteracoes + 1) * sizeof(unsigned long long));
+    cudaMalloc((void **)&d_prob, sizeof p.prob_infeccao);
 
-    if (!atual || !serie || !d_atual || !d_proxima || !d_serie) {
+    if (!atual || !serie || !d_atual || !d_proxima || !d_serie || !d_prob) {
         fprintf(stderr, "Erro: memória insuficiente para N = %d.\n", n);
         return EXIT_FAILURE;
     }
@@ -233,10 +240,11 @@ int main(int argc, char **argv)
     dim3 threads(16, 16);
     dim3 blocos((n + threads.x - 1) / threads.x, (n + threads.y - 1) / threads.y);
 
-    /* [CUDA] cópia CPU -> GPU: a grade inicial vai para d_atual; d_proxima e a
-     * série são zeradas direto na GPU (bordas de d_proxima = SUSCETIVEL) */
+    /* [CUDA] cópia CPU -> GPU: a grade inicial vai para d_atual e a tabela para d_prob;
+     * d_proxima e a série são zeradas direto na GPU (bordas de d_proxima = SUSCETIVEL) */
     const double inicio_copia = agora();
     cudaMemcpy(d_atual, atual, total, cudaMemcpyHostToDevice);
+    cudaMemcpy(d_prob, p.prob_infeccao, sizeof p.prob_infeccao, cudaMemcpyHostToDevice);
     cudaMemset(d_proxima, 0, total);
     cudaMemset(d_serie, 0, 3 * ((size_t)p.iteracoes + 1) * sizeof(unsigned long long));
     const double fim_copia = agora();
@@ -247,7 +255,7 @@ int main(int argc, char **argv)
      * (d_serie[3 * (t + 1)]), que só volta para a CPU no final. */
     const double inicio = agora();
     for (int t = 0; t < p.iteracoes; t++) {
-        passo<<<blocos, threads>>>(d_atual, d_proxima, p, t, &d_serie[3 * ((size_t)t + 1)]);
+        passo<<<blocos, threads>>>(d_atual, d_proxima, p, d_prob, t, &d_serie[3 * ((size_t)t + 1)]);
         unsigned char *troca = d_atual; /* [CUDA] troca só os ponteiros da GPU */
         d_atual = d_proxima;
         d_proxima = troca;
@@ -304,5 +312,6 @@ int main(int argc, char **argv)
     cudaFree(d_atual);   /* [CUDA] */
     cudaFree(d_proxima); /* [CUDA] */
     cudaFree(d_serie);   /* [CUDA] */
+    cudaFree(d_prob);    /* [CUDA] */
     return status;
 }
