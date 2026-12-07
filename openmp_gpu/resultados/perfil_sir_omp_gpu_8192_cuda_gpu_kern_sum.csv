@@ -1,0 +1,4 @@
+Time (%),Total Time (ns),Instances,Avg (ns),Med (ns),Min (ns),Max (ns),StdDev (ns),Name
+100.0,979392808,500,1958785.6,1958855.0,1956295,1960839,754.5,nvkernel_passo_F1L140_8
+0.0,390305,1,390305.0,390305.0,390305,390305,0.0,nvkernel_main_F1L290_4
+0.0,5856,1,5856.0,5856.0,5856,5856,0.0,nvkernel_main_F1L269_2
