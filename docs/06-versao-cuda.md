@@ -1,6 +1,6 @@
 # 6. Versão CUDA (guia de desenvolvimento)
 
-> **Situação: não implementada neste repositório.** Este guia mostra como desenvolvê-la a partir de `sequencial/sir_seq.c`. Os trechos de código são esboços (não foram compilados nem testados) e os comandos são os recomendados, a confirmar no NPAD.
+> **Situação: implementada em [`cuda/`](../cuda/) e validada no NPAD** (A100 da `gpu-4-a100`, job 2320054: os 6 testes do `validar.sh` passaram, com saída idêntica à da sequencial). As seções 6.1 a 6.9 são o guia escrito antes da implementação, com os trechos de código como esboço. A seção 6.10 descreve o que foi implementado e o que mudou em relação ao esboço.
 
 ## 6.1 Ideia
 
@@ -183,3 +183,37 @@ Os mesmos da versão sequencial: `N ITERACOES [BETA] [GAMA] [SEMENTE] [PREFIXO_S
 - Tamanho do bloco: 8 × 8, 16 × 16, 32 × 8, 32 × 32.
 - Custo da sincronização por iteração (cópia das contagens), como descrito no passo 4.
 - Comparação com a versão OpenMP em GPU **na mesma GPU e com os mesmos N**, exigida pela especificação do projeto (docs/07).
+
+## 6.10 Implementação
+
+| Arquivo | Conteúdo |
+|---|---|
+| `cuda/sir_cuda.cu` | o simulador; todo trecho alterado ou novo em relação a `sequencial/sir_seq.c` tem o comentário `[CUDA]` |
+| `cuda/job_cuda.sh` | job Slurm: compila a CUDA em 4 formatos de bloco e a OpenMP-GPU do grupo, valida contra a sequencial, mede N = 1024 a 16384 (500 iterações, 3 repetições) e gera o perfil `nsys` em N = 8192 |
+| `cuda/resultados/` | `tempos_cuda.csv`, os perfis `nsys` (`perfil_sir_cuda_8192_*` e `perfil_omp_gpu_8192_*`) e `graficos/1_tempo_por_tamanho.svg` |
+
+No NPAD, sempre via `sbatch job_cuda.sh`, de dentro de `cuda/`. Para compilar e rodar à mão num nó com GPU:
+
+```bash
+module load compilers/nvidia/nvhpc/24.11
+nvcc -O3 -arch=sm_80 -o sir_cuda sir_cuda.cu
+./sir_cuda 512 300 0.3 0.1 42 exemplo
+```
+
+### O que mudou em relação ao esboço (6.2 a 6.6), e por quê
+
+- **A tabela `prob_infeccao` vai por ponteiro, e não dentro de `Parametros`.** O `main` a copia para a GPU (`d_prob`, com `cudaMalloc` + `cudaMemcpy`), e o kernel lê `prob[k]`. A primeira versão (commit `3be3014`) seguia o passo 3 e lia `p.prob_infeccao[k]` da struct passada por valor. Como `k` só é conhecido durante a execução, o compilador copiava a struct inteira (104 bytes) para a memória local de cada thread, no início do kernel (`nvcc -Xptxas -v`: 104 bytes de *stack frame*; com o ponteiro, 0). O kernel ficava 3,6× mais lento (1,535 s contra 0,427 s em N = 8192, 500 iterações) e perdia para a versão OpenMP em GPU.
+- **As contagens de cada iteração ficam na GPU.** O kernel da iteração `t` soma suas contagens na linha `t + 1` de um vetor na GPU (`d_serie`), que volta inteiro para a CPU no fim. O esboço copiava as contagens a cada iteração. Assim, nenhum dado é copiado dentro do laço, e a CPU não espera a GPU a cada iteração. Os kernels da mesma fila rodam em ordem, então a iteração `t + 1` só começa depois que a `t` termina. O cronômetro para depois de `cudaDeviceSynchronize()`.
+- **Bloco de 16 × 16, e não 32 × 8**, como no exemplo dos slides da aula 15. Os dois têm 256 threads e mediram quase o mesmo (até 7% de diferença). O job também mede 8 × 8 e 32 × 32 (seção 6.9): o 32 × 32 foi o mais rápido (1,3× a 1,5× o 16 × 16), porque tem 4× menos blocos e, portanto, 4× menos `atomicAdd` nos mesmos 3 endereços. Trocar é mudar a linha `dim3 threads(16, 16);`.
+- **`__device__`, e não `__host__ __device__`**, em `misturar`, `aleatorio` e `vizinhas_infectadas`: a CPU nunca as chama. O código delas é o da sequencial, sem alteração.
+- **Uma única checagem de erro do kernel** (`cudaGetLastError` depois do laço), em vez da macro `CUDA_OK` em cada chamada. Ela basta para não imprimir o tempo e as contagens de uma simulação que não rodou.
+- **A GPU é inicializada fora do cronômetro** pelo primeiro `cudaMalloc`, antes do laço, e pelo `CUDA_MODULE_LOADING=EAGER` do job, que carrega o kernel ao criar o contexto, e não no primeiro lançamento. Isso substitui o `cudaFree(0)` do esboço.
+- **Módulo `compilers/nvidia/nvhpc/24.11`** (traz o `nvcc` do CUDA 12.6 e o `nvc` da versão OpenMP em GPU), em vez de `compilers/nvidia/cuda/12.6`. O job compila a sequencial com o GCC 14.2 e o descarrega antes do `nvcc`, que não aceita GCC acima do 13.
+- **Opções do job:** `--gres=gpu:1` e `--cpus-per-task=4`, as mesmas do `openmp_gpu/job_omp_gpu.sh`.
+
+### Resultados (job 2320054, A100-SXM4-80GB, 500 iterações, média de 3 execuções)
+
+- `validar.sh ./sir_cuda ../sequencial/sir_seq`: os 6 testes passaram. O estado final foi o mesmo em todo N, nos 4 formatos de bloco e na versão OpenMP em GPU.
+- Speedup sobre a linha de base sequencial (#6): de 146× (N = 1024) a 186× (N = 4096); 179× em N = 8192 (76,61 s contra 0,427 s).
+- As transferências CPU↔GPU custam de 8% a 12% do tempo do laço.
+- A comparação completa com a versão OpenMP em GPU (#11) está no PR #21 e em `cuda/resultados/tempos_cuda.csv`.
