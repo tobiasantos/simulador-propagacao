@@ -6,8 +6,8 @@
 #SBATCH --cpus-per-task=1
 #SBATCH --exclusive
 #SBATCH --time=0-0:30
-#SBATCH --output=sir-seq-%j.out
-#SBATCH --error=sir-seq-%j.err
+#SBATCH --output=data/sir-seq-%j.out
+#SBATCH --error=data/sir-seq-%j.err
 #
 # Versão sequencial (baseline) no NPAD: compila, valida, gera um exemplo e mede os tempos.
 # Submeter de dentro da pasta sequencial/:   sbatch job_sequencial.sh
@@ -15,6 +15,9 @@
 # --exclusive reserva o nó inteiro para que outros jobs não interfiram na medição de
 # tempo. Pode aumentar a espera na fila; para um teste rápido, remova essa linha.
 # --time está no formato dias-horas:minutos; ajuste após o primeiro teste.
+
+# Folder for data files (CSV, PPM, etc.)
+mkdir -p data
 
 # 1) Ambiente: use o mesmo compilador em todas as versões de CPU (confira com "module avail")
 module load compilers/gnu/14.2.0
